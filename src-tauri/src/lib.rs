@@ -5,6 +5,7 @@ mod mail;
 mod outbox;
 mod remote_content;
 mod settings;
+mod watch;
 use mail::{Account, Credentials, Draft, Folder, Mail, Snapshot};
 use mail_store::Store;
 use std::sync::{Arc, Mutex};
@@ -17,6 +18,7 @@ pub(crate) struct Backend {
     store: Store,
     credentials: Mutex<Option<Credentials>>,
     operation: Mutex<()>,
+    watcher: Mutex<watch::Watcher>,
 }
 
 impl Backend {
@@ -105,6 +107,27 @@ async fn connect_account(
             .lock()
             .map_err(|_| "Kontozustand nicht verfügbar.")? = Some(credentials);
         Ok(folders)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn watch_mailbox(
+    state: tauri::State<'_, Arc<Backend>>,
+    account_id: String,
+    folder: String,
+) -> Result<watch::Update> {
+    let state = Arc::clone(&state);
+    blocking(move || {
+        state.check_account(&account_id)?;
+        mail::validate_folder(&folder)?;
+        // IDLE has its own connection and never holds the foreground operation lock.
+        let mut watcher = match state.watcher.try_lock() {
+            Ok(watcher) => watcher,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(watch::Update::pending()),
+            Err(_) => return Err("IMAP-Überwachung nicht verfügbar.".into()),
+        };
+        watcher.wait(&state.credentials()?, &folder)
     })
     .await
 }
@@ -698,6 +721,7 @@ pub fn run() {
                 store,
                 credentials: Mutex::new(None),
                 operation: Mutex::new(()),
+                watcher: Mutex::new(watch::Watcher::default()),
             }));
             Ok(())
         })
@@ -705,6 +729,7 @@ pub fn run() {
             load_account,
             connect_account,
             list_messages,
+            watch_mailbox,
             read_message,
             pick_attachments,
             save_attachment,

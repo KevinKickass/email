@@ -384,5 +384,7 @@
   "Bitte öffnen Sie die Nachricht erneut.": "Please reopen this message.",
   "Ungültige Bildauswahl.": "Invalid image selection.",
   "Ein externes Bild wurde blockiert.": "An external image was blocked.",
-  "Ein Bild konnte nicht geladen werden.": "An image could not be loaded."
+  "Ein Bild konnte nicht geladen werden.": "An image could not be loaded.",
+  "Verbunden": "Connected",
+  "Bereit · Automatische Aktualisierung": "Ready · Automatic updates"
 }

@@ -52,6 +52,11 @@ before running `npm run desktop`; Tauri starts its own development server.
 - Classic ribbon, folder navigation, optional reading pane and compact message list.
 - Search loaded senders, recipients and subjects; filter unread or flagged messages.
   `F5` refreshes the folder; `Ctrl+N` opens a draft.
+- The displayed folder updates automatically through a dedicated IMAP IDLE
+  connection. Servers without IDLE are checked every minute. Connection failures
+  retry after 30 seconds. Updates preserve the opened message; UID resets or
+  removal from the displayed snapshot clear the selection safely. The status bar
+  shows Connected while the mailbox watcher is connected.
 - Select a message and press `1` (red, Important), `2` (orange, Work), `3` (green,
   Personal) or `4` (blue, To do) to toggle a color tag. Press `0` to clear these
   four tags, or use the buttons above the message list. Multiple tags are supported;
@@ -252,8 +257,8 @@ Provider integration and Windows GUI behaviour still need separate testing.
 
 ## Roadmap to production use
 
-1. Incremental IMAP synchronisation, folder subscriptions, IDLE, automatic retry
-   backoff and cache cleanup. The current view fetches the latest 100 headers.
+1. Incremental IMAP synchronisation, folder subscriptions, adaptive retry backoff
+   and cache cleanup. The current view fetches the latest 100 headers.
 2. Multiple active accounts, server-synchronised drafts and delivery-history retention.
 3. Inline/CID image display, richer HTML/CSS support and composition, fuller address
    handling and streaming larger attachments.

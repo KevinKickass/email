@@ -747,3 +747,68 @@ describe("numbered color tags", () => {
     ).toBe("false");
   });
 });
+
+describe("IMAP background updates", () => {
+  it.each(["new mail", "uid reset", "offline"])(
+    "handles %s without a manual refresh",
+    async (scenario) => {
+      const original = mocks.invoke.getMockImplementation()!;
+      let notify!: (update: unknown) => void;
+      mocks.invoke.mockImplementation(async (command, args) => {
+        if (command === "watch_mailbox")
+          return new Promise((resolve) => {
+            notify = resolve;
+          });
+        if (command === "read_message") {
+          const startup = await original("load_startup");
+          return { ...startup.snapshot.messages[0], body: "Opened body" };
+        }
+        if (command === "list_messages") {
+          const startup = await original("load_startup");
+          return {
+            ...startup.snapshot,
+            offline: scenario === "offline",
+            uidValidity: scenario === "uid reset" ? 8 : 7,
+            messages: [
+              {
+                ...startup.snapshot.messages[0],
+                uid: 2,
+                subject: "New arrival",
+              },
+              ...startup.snapshot.messages,
+            ],
+          };
+        }
+        return original(command, args);
+      });
+      await act(async () => {
+        mount();
+      });
+      fireEvent.click(await screen.findByText("Cached email"));
+      await screen.findByText("Opened body");
+      await act(async () => {
+        notify({ changed: true, connected: true, retryAfterMs: 250 });
+      });
+      await waitFor(() =>
+        expect(mocks.invoke).toHaveBeenCalledWith("list_messages", {
+          folder: "INBOX",
+        }),
+      );
+      if (scenario === "offline") {
+        expect(screen.queryByText("New arrival")).toBeNull();
+        expect(screen.getByText("Opened body")).toBeTruthy();
+      } else {
+        await screen.findByText("New arrival");
+        if (scenario === "uid reset")
+          expect(screen.queryByText("Opened body")).toBeNull();
+        else {
+          expect(screen.getByText("Opened body")).toBeTruthy();
+          expect(screen.getByText("Connected")).toBeTruthy();
+          expect(
+            mocks.invoke.mock.calls.filter(([cmd]) => cmd === "read_message"),
+          ).toHaveLength(1);
+        }
+      }
+    },
+  );
+});

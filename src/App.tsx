@@ -12,6 +12,7 @@ import LocalWorkDialog from "./LocalWorkDialog";
 import MessageBody from "./MessageBody";
 import SettingsDialog from "./SettingsDialog";
 import { useUpdates } from "./updates";
+import { useMailWatch } from "./useMailWatch";
 import { useI18n } from "./i18n";
 import { mailTags, tagShortcut, toggleTag } from "./tags";
 import { version } from "../package.json";
@@ -326,6 +327,66 @@ export default function App() {
       return () => clearTimeout(t);
     }
   }, [notice]);
+
+  const activity = useRef(0);
+  useEffect(() => {
+    ++activity.current;
+  }, [busy, bodyBusy, modalOpen, sendBusy]);
+
+  const watchConnected = useMailWatch(
+    desktop && !demo && account ? accountIdentity(account) : null,
+    folder,
+    async () => {
+      if (busy || bodyBusy || modalOpen || sendBusy || tagging.current)
+        return false;
+      const request = requestId.current;
+      const body = bodyId.current;
+      const epoch = activity.current;
+      const identity = account ? accountIdentity(account) : "";
+      const result = await invoke<Snapshot>("list_messages", { folder });
+      if (
+        request !== requestId.current ||
+        body !== bodyId.current ||
+        epoch !== activity.current ||
+        active.current.folder !== folder ||
+        active.current.demo ||
+        !live.current.account ||
+        accountIdentity(live.current.account) !== identity
+      )
+        return false;
+      if (result.offline) {
+        setOffline(true);
+        throw new Error("Offline"); // Keep current mail; reconnect with backoff.
+      }
+      setMessages(result.messages);
+      setOffline(false);
+      setUidValidity(result.uidValidity);
+      if (
+        result.uidValidity !== uidValidity ||
+        (selected !== null &&
+          !result.messages.some((mail) => mail.uid === selected))
+      ) {
+        ++bodyId.current;
+        setSelected(null);
+        setMessage(null);
+      } else {
+        // Preserve the body/HTML and image consent; update only server-owned flags.
+        const updated = result.messages.find((mail) => mail.uid === selected);
+        if (updated)
+          setMessage((current) =>
+            current
+              ? {
+                  ...current,
+                  unread: updated.unread,
+                  flagged: updated.flagged,
+                  tags: updated.tags,
+                }
+              : current,
+          );
+      }
+      return true;
+    },
+  );
 
   async function refresh(target = folder) {
     if (demo) {
@@ -1567,15 +1628,17 @@ export default function App() {
                 ? t("Bereit")
                 : offline
                   ? t("Offline · Gespeicherter Stand")
-                  : t("Bereit · Manuelle Aktualisierung"))}
+                  : t("Bereit · Automatische Aktualisierung"))}
         </div>
-        <span className={`connection ${demo || offline ? "demo" : ""}`}>
+        <span
+          className={`connection ${demo || offline || !watchConnected ? "demo" : ""}`}
+        >
           <span />
           {demo
             ? t("Demomodus")
-            : offline
+            : offline || !watchConnected
               ? t("Offline")
-              : t("Konto verbunden")}
+              : t("Verbunden")}
         </span>
         <button
           title={t("Lesebereich umschalten")}

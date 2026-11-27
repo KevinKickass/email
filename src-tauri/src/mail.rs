@@ -195,8 +195,12 @@ pub fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-type Session = imap::Session<native_tls::TlsStream<TcpStream>>;
+pub(crate) type Session = imap::Session<native_tls::TlsStream<TcpStream>>;
 pub(crate) fn connect(c: &Credentials) -> Result<Session> {
+    connect_watch(c).map(|(session, _)| session)
+}
+
+pub(crate) fn connect_watch(c: &Credentials) -> Result<(Session, TcpStream)> {
     let a = &c.account;
     // DNS resolution may take longer than the per-socket timeout. Runs on a blocking worker.
     let addresses = (a.imap_host.as_str(), a.imap_port)
@@ -217,6 +221,7 @@ pub(crate) fn connect(c: &Credentials) -> Result<Session> {
     stream
         .set_write_timeout(Some(TIMEOUT))
         .map_err(|e| e.to_string())?;
+    let socket = stream.try_clone().map_err(|e| e.to_string())?;
     let tls =
         native_tls::TlsConnector::new().map_err(|_| "TLS konnte nicht initialisiert werden.")?;
     let client = match a.imap_security {
@@ -238,9 +243,11 @@ pub(crate) fn connect(c: &Credentials) -> Result<Session> {
             client.secure(&a.imap_host, &tls).map_err(|_| "IMAP-STARTTLS fehlgeschlagen. Es werden keine Zugangsdaten unverschlüsselt gesendet.")?
         }
     };
-    client.login(&a.username, &c.password).map_err(|_| {
-        "IMAP-Anmeldung fehlgeschlagen. Benutzername, Kennwort oder App-Passwort prüfen.".into()
-    })
+    let session = client.login(&a.username, &c.password).map_err(|_| {
+        "IMAP-Anmeldung fehlgeschlagen. Benutzername, Kennwort oder App-Passwort prüfen."
+            .to_string()
+    })?;
+    Ok((session, socket))
 }
 
 pub fn folders(c: &Credentials) -> Result<Vec<Folder>> {
