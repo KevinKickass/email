@@ -4,7 +4,7 @@ A classic desktop email client with a ribbon, folder tree, message list and read
 pane. An original interface inspired by familiar Outlook 2010-era workflows, with
 German and English language support.
 
-**Version 0.5.2 — technical preview.** This is not yet a production-ready replacement
+**Version 0.5.3 — technical preview.** This is not yet a production-ready replacement
 for customer deployments. The browser preview uses clearly labelled sample data;
 real email connections are available in the Tauri desktop app.
 
@@ -85,8 +85,10 @@ before running `npm run desktop`; Tauri starts its own development server.
 - Compose, reply and forward plain-text email over SMTP with file attachments.
   **Attach files** copies selected files into redb, so drafts survive original files
   being moved or deleted. Remove files individually; forwarding includes attachments.
-  Up to 50 attachments and 16 MiB of attachment data per outgoing message; the complete
-  encoded message must fit within 25 MiB. The recipient's server may impose lower limits.
+  Up to 50 attachments, with no fixed client attachment-size cap. The encoded outgoing
+  message is checked against the SMTP server's advertised SIZE limit on the authenticated
+  TLS session. If no maximum is advertised, the server decides during submission.
+  The recipient's server may impose lower limits.
   Incoming MIME parsing is also bounded; unusually complex messages may be refused.
 - Multiple local drafts per account, with debounced autosave, revision checks and
   recovery through **Local drafts & delivery**. Closing the app waits for the latest

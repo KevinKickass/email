@@ -3,7 +3,7 @@ use crate::{
     mail::{self, Account, Credentials, Draft},
     Result,
 };
-use lettre::Transport;
+use lettre::transport::smtp::client::SmtpConnection;
 use mail_store::Store;
 use serde::{Deserialize, Serialize};
 
@@ -143,34 +143,59 @@ pub trait Delivery {
     fn submit(&mut self, draft: &Draft, raw: &[u8]) -> std::result::Result<(), (Status, String)>;
     fn copy(&mut self, draft: &Draft, raw: &[u8], target: &str) -> Result<()>;
 }
-pub struct Network<'a>(pub &'a Credentials, pub &'a Store);
+pub struct Network<'a> {
+    credentials: &'a Credentials,
+    store: &'a Store,
+    smtp: Option<SmtpConnection>,
+}
+impl<'a> Network<'a> {
+    pub fn new(credentials: &'a Credentials, store: &'a Store) -> Self {
+        Self {
+            credentials,
+            store,
+            smtp: None,
+        }
+    }
+}
 impl Delivery for Network<'_> {
     fn prepare(&mut self, draft: &Draft, target: &str) -> Result<Vec<u8>> {
-        let files = attachments::load(self.1, &self.0.account.identity(), &draft.attachments)?;
-        let raw = mail::build_message(&self.0.account, draft, &files)?.formatted();
-        if raw.len() > mail::MAX_MESSAGE as usize {
-            return Err(
-                "Die vollständige Nachricht einschließlich Anhängen ist größer als 25 MiB.".into(),
-            );
-        }
-        let mut session = mail::connect(self.0)?;
+        let files = attachments::load(
+            self.store,
+            &self.credentials.account.identity(),
+            &draft.attachments,
+        )?;
+        let raw = mail::build_message(&self.credentials.account, draft, &files)?.formatted();
+        let mut session = mail::connect(self.credentials)?;
         mail::validate_folder(target)?;
         session
             .examine(target)
             .map_err(|_| "Bitte einen vorhandenen Gesendet-Ordner auswählen.")?;
         let _ = session.logout();
+        // Preflight before committing the in-flight delivery marker. Reuse this
+        // authenticated TLS connection for DATA so limits belong to this session.
+        self.smtp = Some(crate::smtp::prepare(self.credentials, raw.len())?);
         Ok(raw)
     }
     fn submit(&mut self, draft: &Draft, raw: &[u8]) -> std::result::Result<(), (Status, String)> {
-        let envelope = mail::envelope(&self.0.account, draft).map_err(|e| (Status::Rejected, e))?;
-        let smtp = mail::smtp(self.0).map_err(|e| (Status::Rejected, e))?;
-        smtp.send_raw(&envelope, raw).map(|_| ()).map_err(|e| {
-            if e.status().is_some() { (Status::Rejected, "SMTP hat die Nachricht abgelehnt. Es wurde keine Annahme bestätigt.".into()) }
+        let envelope =
+            mail::envelope(&self.credentials.account, draft).map_err(|e| (Status::Rejected, e))?;
+        let mut smtp = self.smtp.take().ok_or_else(|| {
+            (
+                Status::Rejected,
+                "SMTP-Verbindung wurde nicht vorbereitet.".into(),
+            )
+        })?;
+        let result = smtp.send(&envelope, raw);
+        if result.is_ok() {
+            let _ = smtp.quit();
+        }
+        result.map(|_| ()).map_err(|e| {
+            if e.status().is_some() { (Status::Rejected, format!("SMTP hat die Nachricht abgelehnt: {e}")) }
             else { (Status::Uncertain, "Versandstatus unklar. Vor einem erneuten Versand beim Empfänger oder Server prüfen.".into()) }
         })
     }
     fn copy(&mut self, draft: &Draft, raw: &[u8], target: &str) -> Result<()> {
-        let mut session = mail::connect(self.0)?;
+        let mut session = mail::connect(self.credentials)?;
         folders::append_on(&mut session, target, &draft.id, raw)?;
         let _ = session.logout();
         Ok(())

@@ -1815,7 +1815,9 @@ export default function App() {
               </label>
               {!demo && (
                 <p className="attachment-limit">
-                  {t("Bis zu 50 Anhänge, zusammen höchstens 16 MiB.")}
+                  {t(
+                    "Bis zu 50 Anhänge. Die zulässige Nachrichtengröße bestimmt der SMTP-Server.",
+                  )}
                 </p>
               )}
               {!!draft.attachments?.length && (

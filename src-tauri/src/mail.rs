@@ -86,6 +86,13 @@ pub struct Credentials {
     smtp_password: String,
 }
 impl Credentials {
+    pub(crate) fn smtp_auth(&self) -> SmtpCredentials {
+        SmtpCredentials::new(
+            self.account.smtp_username.clone(),
+            self.smtp_password.clone(),
+        )
+    }
+
     pub fn resolve(
         account: Account,
         mut password: String,

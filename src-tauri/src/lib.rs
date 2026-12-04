@@ -5,6 +5,7 @@ mod mail;
 mod outbox;
 mod remote_content;
 mod settings;
+mod smtp;
 mod watch;
 use mail::{Account, Credentials, Draft, Folder, Mail, Snapshot};
 use mail_store::Store;
@@ -636,7 +637,7 @@ async fn send_message(
             &account,
             draft,
             sent_folder,
-            &mut outbox::Network(&c, &state.store),
+            &mut outbox::Network::new(&c, &state.store),
         )
     })
     .await

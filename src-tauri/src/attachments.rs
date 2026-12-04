@@ -12,7 +12,6 @@ use std::{
 };
 
 pub const MAX_FILES: usize = 50;
-pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct AttachmentRef {
     pub id: String,
@@ -77,9 +76,6 @@ pub fn validate_refs(store: &Store, account: &str, refs: &[AttachmentRef]) -> Re
         total = total
             .checked_add(attachment.size)
             .ok_or("Anhänge sind zu groß.")?;
-        if total > MAX_BYTES as u64 {
-            return Err("Anhänge dürfen zusammen höchstens 16 MiB groß sein.".into());
-        }
         // Only metadata is read here; large blobs are never rewritten on every keystroke.
         let saved: AttachmentRef = store
             .get(&format!("{}:meta", key(account, &attachment.id)))
@@ -120,7 +116,6 @@ pub fn import(store: &Store, account: &str, draft: Draft, paths: &[PathBuf]) -> 
     if draft.attachments.len() + paths.len() > MAX_FILES {
         return Err("Maximal 50 Anhänge pro Nachricht.".into());
     }
-    let mut total: usize = draft.attachments.iter().map(|a| a.size as usize).sum();
     let mut files = vec![];
     for path in paths {
         if !std::fs::metadata(path)
@@ -137,19 +132,13 @@ pub fn import(store: &Store, account: &str, draft: Draft, paths: &[PathBuf]) -> 
         if !metadata.is_file() {
             return Err("Bitte reguläre Dateien als Anhänge auswählen.".into());
         }
-        let remaining = MAX_BYTES.saturating_sub(total);
-        if metadata.len() > remaining as u64 {
-            return Err("Anhänge dürfen zusammen höchstens 16 MiB groß sein.".into());
-        }
         let mut data = Vec::new();
-        (&mut file)
-            .take(remaining as u64 + 1)
-            .read_to_end(&mut data)
+        let size = usize::try_from(metadata.len())
+            .map_err(|_| "Die Datei ist für dieses System zu groß.")?;
+        data.try_reserve_exact(size)
+            .map_err(|_| "Nicht genügend Arbeitsspeicher für den Anhang.")?;
+        file.read_to_end(&mut data)
             .map_err(|_| "Die ausgewählte Datei konnte nicht gelesen werden.")?;
-        if data.len() > remaining {
-            return Err("Anhänge dürfen zusammen höchstens 16 MiB groß sein.".into());
-        }
-        total += data.len();
         files.push(Content {
             name: path
                 .file_name()
@@ -182,15 +171,8 @@ pub fn add_files(
     if draft.attachments.len() + files.len() > MAX_FILES {
         return Err("Maximal 50 Anhänge pro Nachricht.".into());
     }
-    let mut total: usize = draft.attachments.iter().map(|a| a.size as usize).sum();
     let mut changes = vec![];
     for file in files {
-        total = total
-            .checked_add(file.data.len())
-            .ok_or("Anhänge sind zu groß.")?;
-        if total > MAX_BYTES {
-            return Err("Anhänge dürfen zusammen höchstens 16 MiB groß sein.".into());
-        }
         let data = file.data;
         let reference = AttachmentRef {
             id: mail::new_id(),
@@ -398,6 +380,22 @@ mod tests {
             .is_empty());
     }
     #[test]
+    fn attachments_above_old_client_limits_survive_import_and_mime_encoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("mail.redb")).unwrap();
+        let file = dir.path().join("large.bin");
+        let size = 20 * 1024 * 1024;
+        std::fs::File::create(&file).unwrap().set_len(size).unwrap();
+        let draft = import(&store, "a", outbox::tests::draft(), &[file]).unwrap();
+        assert_eq!(draft.attachments[0].size, size);
+        let files = load(&store, "a", &draft.attachments).unwrap();
+        assert_eq!(files[0].data.len() as u64, size);
+        let raw = mail::build_message(&mail::tests::account(), &draft, &files)
+            .unwrap()
+            .formatted();
+        assert!(raw.len() > mail::MAX_MESSAGE as usize);
+    }
+    #[test]
     fn writes_replace_only_the_selected_file() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("chosen.bin");
@@ -419,12 +417,6 @@ mod tests {
         draft.revision += 1;
         outbox::save_draft(&store, "a", &draft).unwrap();
         assert!(add_files(&store, "a", old, vec![]).is_err());
-        let large = dir.path().join("large");
-        std::fs::File::create(&large)
-            .unwrap()
-            .set_len(MAX_BYTES as u64 + 1)
-            .unwrap();
-        assert!(import(&store, "a", draft.clone(), &[large]).is_err());
         let too_many = (0..=MAX_FILES)
             .map(|_| Content {
                 name: "empty".into(),

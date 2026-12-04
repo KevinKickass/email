@@ -307,7 +307,7 @@
   "Speichern unter …": "Save as…",
   "Anhänge": "Attachments",
   "{name} entfernen": "Remove {name}",
-  "Bis zu 50 Anhänge, zusammen höchstens 16 MiB.": "Up to 50 attachments, totalling no more than 16 MiB.",
+  "Bis zu 50 Anhänge. Die zulässige Nachrichtengröße bestimmt der SMTP-Server.": "Up to 50 attachments. The SMTP server determines the permitted message size.",
   "Maximal 50 Anhänge pro Nachricht.": "A message can contain up to 50 attachments.",
   "Ungültige Anhang-ID.": "Invalid attachment ID.",
   "Ein Anhang ist doppelt zugeordnet.": "An attachment is assigned twice.",
